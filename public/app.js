@@ -112,23 +112,61 @@ const empty = (msg) => `<div class="empty">${msg}</div>`;
 function sortableTable(id, columns, rows, { defaultSort, onRow } = {}) {
   const st = (S.sort[id] ||= defaultSort || { key: null, dir: -1 });
   const sorted = st.key ? [...rows].sort((a, b) => ((a[st.key] ?? -Infinity) > (b[st.key] ?? -Infinity) ? 1 : -1) * st.dir) : rows;
-  const head = columns.map((c) => `<th class="${c.num ? "num" : ""} ${c.sort ? "sortable" : ""}" data-key="${c.sort || ""}">${c.label}${st.key && st.key === c.sort ? (st.dir < 0 ? " ▼" : " ▲") : ""}</th>`).join("");
-  const body = sorted.map((r, i) => `<tr class="${onRow ? "clickable" : ""}" data-i="${rows.indexOf(r)}">${columns.map((c) => `<td class="${c.num ? "num" : ""} ${c.cls || ""}">${c.render(r, i)}</td>`).join("")}</tr>`).join("");
+  const head = columns.map((c) => `<th class="${c.num ? "num" : ""} ${c.sort ? "sortable" : ""}" data-key="${c.sort || ""}"${c.sort ? ` tabindex="0"${st.key === c.sort ? ` aria-sort="${st.dir < 0 ? "descending" : "ascending"}"` : ""}` : ""}>${c.label}${st.key && st.key === c.sort ? (st.dir < 0 ? " ▼" : " ▲") : ""}</th>`).join("");
+  const body = sorted.map((r, i) => `<tr class="${onRow ? "clickable" : ""}" data-i="${rows.indexOf(r)}"${onRow ? ' tabindex="0"' : ""}>${columns.map((c) => `<td class="${c.num ? "num" : ""} ${c.cls || ""}">${c.render(r, i)}</td>`).join("")}</tr>`).join("");
   return `<div class="table-wrap"><table class="data" id="${id}"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
 }
 function bindTable(id, rows, rerender, onRow) {
   const t = document.getElementById(id);
   if (!t) return;
-  $$("th.sortable", t).forEach((th) => th.addEventListener("click", () => {
+  $$("th.sortable", t).forEach((th) => onPress(th, () => {
     const st = S.sort[id];
     st.dir = st.key === th.dataset.key ? -st.dir : -1;
     st.key = th.dataset.key;
     rerender();
   }));
-  if (onRow) $$("tbody tr", t).forEach((tr) => tr.addEventListener("click", (e) => {
-    if (e.target.closest("a, button, input, select")) return;
-    onRow(rows[Number(tr.dataset.i)]);
-  }));
+  if (onRow) $$("tbody tr", t).forEach((tr) => {
+    const open = () => onRow(rows[Number(tr.dataset.i)]);
+    tr.addEventListener("click", (e) => { if (!e.target.closest("a, button, input, select")) open(); });
+    // 焦點在列本身時才處理，列內的連結、勾選框照原本行為
+    tr.addEventListener("keydown", (e) => { if (e.target === tr && isPressKey(e)) { e.preventDefault(); open(); } });
+  });
+}
+
+// 非原生按鈕的元素：滑鼠點擊、Enter、空白鍵都觸發
+const isPressKey = (e) => (e.key === "Enter" || e.key === " ") && !e.repeat;
+function onPress(el, fn) {
+  el.addEventListener("click", fn);
+  el.addEventListener("keydown", (e) => { if (isPressKey(e)) { e.preventDefault(); fn(e); } });
+}
+
+// ── 焦點保留：畫面重畫（排序、切換、篩選）後，把焦點放回同一個控制項 ──
+function focusKey(el) {
+  const q = (v) => `"${CSS.escape(v)}"`;
+  if (el.id) return `#${CSS.escape(el.id)}`;
+  const table = el.closest("table[id]");
+  if (table && el.matches("th[data-key]")) return `#${table.id} th[data-key=${q(el.dataset.key)}]`;
+  if (table && el.matches("tr[data-i]")) return `#${table.id} tr[data-i=${q(el.dataset.i)}]`;
+  const seg = el.closest("[data-seg]");
+  const data = [...el.attributes].filter((a) => a.name.startsWith("data-")).map((a) => `[${a.name}=${q(a.value)}]`).join("");
+  if (data) return `${seg ? `[data-seg=${q(seg.dataset.seg)}] ` : ""}${el.localName}${data}`;
+  if (el.matches("input.cmp")) return `input.cmp[value=${q(el.value)}]`;
+  if (el.name) return `${el.form?.id ? `#${el.form.id} ` : ""}[name=${q(el.name)}]${el.type === "checkbox" ? `[value=${q(el.value)}]` : ""}`;
+  if (el.hasAttribute("href")) return `a[href=${q(el.getAttribute("href"))}]`;
+  return null;
+}
+let lastFocus = null;
+$("#view").addEventListener("focusin", (e) => { lastFocus = focusKey(e.target); });
+$("#view").addEventListener("focusout", (e) => {
+  // 元素還在畫面上代表是使用者自己移開焦點，就不要再搶回來
+  setTimeout(() => {
+    const now = document.activeElement;
+    if (e.target.isConnected && now !== e.target) lastFocus = $("#view").contains(now) ? focusKey(now) : null;
+  });
+});
+function restoreFocus() {
+  if (!lastFocus || document.activeElement !== document.body) return;
+  $("#view").querySelector(lastFocus)?.focus({ preventScroll: true });
 }
 
 // 來源篩選（貼文、瀏覽、時段、成功模式共用）
@@ -150,11 +188,28 @@ function bindSource(rerender) {
 }
 
 function modal(html) {
+  const opener = document.activeElement;
+  const openerKey = lastFocus;
   const bg = document.createElement("div");
   bg.className = "modal-bg";
-  bg.innerHTML = `<div class="modal">${html}<div style="text-align:right;margin-top:12px"><button class="btn" data-close>關閉</button></div></div>`;
-  bg.addEventListener("click", (e) => { if (e.target === bg || e.target.dataset.close != null) bg.remove(); });
+  bg.innerHTML = `<div class="modal" role="dialog" aria-modal="true" tabindex="-1">${html}<div style="text-align:right;margin-top:12px"><button class="btn" data-close>關閉</button></div></div>`;
+  const box = $(".modal", bg);
+  const title = $("h2", box);
+  if (title) { title.id = "modalTitle"; box.setAttribute("aria-labelledby", title.id); }
+  const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); bg.close(); } };
+  bg.close = () => {
+    if (!bg.isConnected) return;
+    bg.remove();
+    document.removeEventListener("keydown", onKey);
+    $("#app").inert = false;
+    if (opener?.isConnected) opener.focus();
+    else if (openerKey) $("#view").querySelector(openerKey)?.focus();
+  };
+  bg.addEventListener("click", (e) => { if (e.target === bg || e.target.dataset.close != null) bg.close(); });
+  document.addEventListener("keydown", onKey);
   document.body.appendChild(bg);
+  $("#app").inert = true; // 彈窗開著時，Tab 不會跑到背後的頁面
+  ($("input, select, textarea", box) || box).focus();
   return bg;
 }
 
@@ -194,7 +249,16 @@ function renderNav(active) {
     if (r.group !== group) { group = r.group; html += `<div class="nav-group">${group === "分析" ? "前台・分析" : "後台・管理"}</div>`; }
     html += `<a href="#/${key}" class="${key === active ? "active" : ""}">${r.title}</a>`;
   }
-  $("#nav").innerHTML = html;
+  const nav = $("#nav");
+  const focused = nav.contains(document.activeElement) ? document.activeElement.getAttribute("href") : null;
+  nav.innerHTML = html;
+  if (focused) $(`a[href="${focused}"]`, nav)?.focus({ preventScroll: true });
+  const cur = $("a.active", nav);
+  if (cur) {
+    cur.setAttribute("aria-current", "page");
+    const c = cur.getBoundingClientRect(), n = nav.getBoundingClientRect();
+    if (c.left < n.left || c.right > n.right) nav.scrollLeft += c.left - n.left - (n.width - c.width) / 2;
+  }
 }
 
 // 被角色隱藏的區塊直接移除。各頁排序、切換時會自己重畫，所以用 MutationObserver 每次都再套一次
@@ -203,7 +267,7 @@ function applyBlocks(root) {
   for (const el of root.querySelectorAll("[data-block]")) if (blockHidden(el.dataset.block)) el.remove();
   for (const g of root.querySelectorAll(".grid2")) if (!g.children.length) g.remove();
 }
-new MutationObserver(() => applyBlocks($("#view"))).observe($("#view"), { childList: true, subtree: true });
+new MutationObserver(() => { applyBlocks($("#view")); restoreFocus(); }).observe($("#view"), { childList: true, subtree: true });
 
 async function route() {
   if (!S.me) return;
@@ -221,6 +285,10 @@ async function route() {
     name = first[0];
   }
   const r = ROUTES[name];
+  const changedPage = !!route.current && route.current !== name;
+  route.current = name;
+  const fromView = changedPage && !!lastFocus;
+  if (changedPage) lastFocus = null;
   destroyCharts();
   clearTimers();
   renderNav(name);
@@ -235,6 +303,7 @@ async function route() {
     view.innerHTML = empty(`載入失敗：${esc(e.message)}`);
   }
   view.style.opacity = "";
+  if (fromView && document.activeElement === document.body) $("#pageTitle").focus({ preventScroll: true });
 }
 
 async function loadWorkspaceLists() {
@@ -335,13 +404,13 @@ async function viewNegative(el) {
   const qs = `days=${S.days}${sourceQuery()}&type=${st.type}&sort=${st.sort}${st.level ? `&level=${st.level}` : ""}${st.q ? `&q=${encodeURIComponent(st.q)}` : ""}`;
   const d = await api(`/api/ws/negative?${qs}`);
   const c = d.counts;
-  const seg = (key, opts) => `<div class="seg" data-seg="${key}">${opts.map(([v, t]) => `<button class="${st[key] === v ? "on" : ""}" data-v="${v}">${t}</button>`).join("")}</div>`;
+  const seg = (key, opts) => `<div class="seg" data-seg="${key}">${opts.map(([v, t]) => `<button class="${st[key] === v ? "on" : ""}" aria-pressed="${st[key] === v}" data-v="${v}">${t}</button>`).join("")}</div>`;
   const noun = { comment: "留言", post: "貼文", all: "留言與貼文" }[st.type];
   el.innerHTML = `
     <div class="filters">${sourceSelect()}
       ${seg("type", [["comment", "留言"], ["post", "貼文"], ["all", "全部"]])}
       <select id="negSort" aria-label="排序"><option value="severity">嚴重度優先</option><option value="likes">按讚最多</option><option value="newest">最新</option></select>
-      <input type="search" id="negQ" placeholder="搜尋內容或訊號" value="${esc(st.q)}">
+      <input type="search" id="negQ" aria-label="搜尋內容或訊號" placeholder="搜尋內容或訊號" value="${esc(st.q)}">
       <a class="btn sm" data-block="negative.csv" href="/api/ws/negative.csv?ws=${S.ws.id}&${qs}">下載 CSV</a>
     </div>
     <div class="note">把可能是負面的內容盡量找出來，寧可多抓：輿情關鍵字、強烈負評與粗話、抱怨詞、質問句、勸退、反諷語氣與負面表情都算訊號，依強弱分三級。
@@ -422,7 +491,7 @@ async function viewCompare(el) {
     const series = daily.series.filter((s) => S.compareSel.has(s.id));
     const totalMentions = picked.reduce((a, t) => a + t.mentions, 0) || 1;
     el.innerHTML = `
-      <div class="chips">${sum.map((t) => `<span class="chip ${S.compareSel.has(t.id) ? "" : "off"}" data-id="${t.id}" role="button" tabindex="0"><span class="dot" style="background:${topicColor(t.id)}"></span>${t.type === "hashtag" ? "#" : ""}${esc(t.term)}</span>`).join("")}</div>
+      <div class="chips">${sum.map((t) => `<span class="chip ${S.compareSel.has(t.id) ? "" : "off"}" data-id="${t.id}" role="button" tabindex="0" aria-pressed="${S.compareSel.has(t.id)}"><span class="dot" style="background:${topicColor(t.id)}"></span>${t.type === "hashtag" ? "#" : ""}${esc(t.term)}</span>`).join("")}</div>
       <p class="sub">最多同時比較 8 個主題。點選主題可加入或移除。</p>
       <div class="grid2">
         <section class="card" data-block="compare.daily"><h2>每日提及數</h2><div class="chart h280"><canvas id="c-cm"></canvas></div></section>
@@ -441,7 +510,7 @@ async function viewCompare(el) {
           { label: "提及趨勢", render: (r) => trendCell(r.mention_trend) },
         ], picked, { defaultSort: { key: "mentions", dir: -1 } })}
       </section>`;
-    $$(".chip", el).forEach((c) => c.addEventListener("click", () => {
+    $$(".chip", el).forEach((c) => onPress(c, () => {
       const id = Number(c.dataset.id);
       if (S.compareSel.has(id)) S.compareSel.delete(id);
       else if (S.compareSel.size < 8) S.compareSel.add(id);
@@ -467,7 +536,7 @@ async function viewCompare(el) {
 // ── 前台：貼文成效（全部串文列表 + 貼文互動比較）─────────────────────────
 function postTable(id, posts, { compact = false, select = false } = {}) {
   const cols = [
-    ...(select ? [{ label: "比較", render: (p) => `<input type="checkbox" class="cmp" value="${p.code}" ${S.postSel?.has(p.code) ? "checked" : ""} aria-label="加入比較">` }] : []),
+    ...(select ? [{ label: "比較", render: (p) => `<input type="checkbox" class="cmp" value="${p.code}" ${S.postSel?.has(p.code) ? "checked" : ""} aria-label="加入比較：@${esc(p.author)} ${esc(snippet(p.content, 20))}">` }] : []),
     { label: "發布時間", sort: "posted_at", render: (p) => `<span class="nowrap">${twTime(p.posted_at)}</span>` },
     { label: "作者", render: (p) => `@${esc(p.author)}` },
     { label: "內文", cls: "content-cell", render: (p) => `<a href="#/post/${p.code}">${esc(snippet(p.content, compact ? 36 : 60))}</a>${p.media_type && p.media_type !== "text" ? ` <span class="badge">${p.media_type === "video" ? "影片" : "圖片"}</span>` : ""} ${flags(p.neg_hits)}` },
@@ -495,7 +564,7 @@ async function viewPosts(el) {
     const picked = posts.filter((p) => S.postSel.has(p.code));
     el.innerHTML = `
       <div class="filters">${sourceSelect()}
-        <input type="search" id="postQ" placeholder="搜尋內文" value="${esc(q)}">
+        <input type="search" id="postQ" aria-label="搜尋內文" placeholder="搜尋內文" value="${esc(q)}">
         <a class="btn sm" data-block="posts.csv" href="/api/ws/export/posts.csv?ws=${S.ws.id}&days=${S.days}${sourceQuery()}">下載 CSV</a>
       </div>
       ${picked.length >= 2 ? `<section class="card" data-block="posts.compare"><h2>貼文互動比較（${picked.length} 篇）</h2><p class="sub">同一個刻度比較讚、留言、轉發、分享</p>
@@ -556,7 +625,7 @@ async function viewPost(el, code) {
       <section class="card"><h2>留言（已抓 ${d.comments.length} 則）</h2>
         <div class="filters"><div class="seg" id="cf">
           ${[["all", "全部"], ["flag", `⚠ 負面關鍵字 ${d.comments.filter((c) => c.neg_hits.length).length}`], ["negative", `負面 ${cnt("negative")}`], ["positive", `正面 ${cnt("positive")}`], ["neutral", `中性 ${cnt("neutral")}`]]
-            .map(([k, t]) => `<button class="${filter === k ? "on" : ""}" data-k="${k}">${t}</button>`).join("")}
+            .map(([k, t]) => `<button class="${filter === k ? "on" : ""}" aria-pressed="${filter === k}" data-k="${k}">${t}</button>`).join("")}
         </div></div>
         ${list.length ? `<ul class="list">${list.map((c) => `<li><span class="pre">${esc(c.content || "（無文字）")}</span>
           <div class="meta"><span>${authorLink(c.author)}</span><span>${twTime(c.posted_at)}</span><span>讚 ${fmt(c.likes)}</span>${c.author_liked ? `<span>原作者說讚</span>` : ""}${sentBadge(c.sentiment)}${flags(c.neg_hits)}</div></li>`).join("")}</ul>` : empty("沒有符合的留言")}
@@ -642,7 +711,7 @@ async function viewAccounts(el) {
       <section class="card" data-block="accounts.growth"><h2>粉絲成長速度</h2><p class="sub">各帳號粉絲數量級不同，改畫「相對第一筆紀錄的成長 %」，同一個刻度才能比較動能</p>
         <div class="chart h280"><canvas id="c-fol"></canvas></div></section>
       <section class="card" data-block="accounts.compare"><h2>一對一比較</h2>
-        <div class="filters"><select id="cmpA">${opts(S.cmpA)}</select><span class="muted">vs</span><select id="cmpB">${opts(S.cmpB)}</select></div>
+        <div class="filters"><select id="cmpA" aria-label="比較帳號一">${opts(S.cmpA)}</select><span class="muted">vs</span><select id="cmpB" aria-label="比較帳號二">${opts(S.cmpB)}</select></div>
         <div id="cmpBody">載入中…</div></section>`;
     bindTable("t-acc", sum, draw);
     mkChart("c-fol", { type: "line", data: { labels: fol.dates.map(shortDate), datasets: fol.series.map((s) => lineDs("@" + s.handle, s.index, accountColor(s.handle))) },
@@ -746,9 +815,9 @@ async function viewManage(el) {
       </form>
       ${S.topics.length ? `<div class="table-wrap" style="margin-top:12px"><table class="data"><thead><tr><th>類型</th><th>主題</th><th>天數</th><th>啟用</th><th></th></tr></thead><tbody>
         ${S.topics.map((t) => `<tr><td>${t.type === "hashtag" ? "主題標籤" : "關鍵字"}</td><td><span class="sent" style="--sent-neu:${topicColor(t.id)}"></span>${t.type === "hashtag" ? "#" : ""}${esc(t.term)}</td>
-          <td><input type="number" min="1" max="30" value="${t.max_days}" data-topic-days="${t.id}" style="width:70px" ${dis}></td>
-          <td><input type="checkbox" data-topic-on="${t.id}" ${t.enabled ? "checked" : ""} ${dis} aria-label="啟用"></td>
-          <td><button class="btn sm danger" data-topic-del="${t.id}" ${dis}>刪除</button></td></tr>`).join("")}
+          <td><input type="number" min="1" max="30" value="${t.max_days}" data-topic-days="${t.id}" aria-label="天數：${esc(t.term)}" style="width:70px" ${dis}></td>
+          <td><input type="checkbox" data-topic-on="${t.id}" ${t.enabled ? "checked" : ""} ${dis} aria-label="啟用主題：${esc(t.term)}"></td>
+          <td><button class="btn sm danger" data-topic-del="${t.id}" aria-label="刪除主題：${esc(t.term)}" ${dis}>刪除</button></td></tr>`).join("")}
       </tbody></table></div>` : empty("還沒有主題")}
     </section>
     <section class="card" data-block="manage.accounts"><h2>帳號監測</h2><p class="sub">加入自己的帳號與競品帳號，系統每天記錄粉絲數與貼文表現。可以輸入 @帳號 或貼上個人頁網址。</p>
@@ -760,10 +829,10 @@ async function viewManage(el) {
       </form>
       ${S.accounts.length ? `<div class="table-wrap" style="margin-top:12px"><table class="data"><thead><tr><th>帳號</th><th>名稱</th><th>類型</th><th class="num">粉絲</th><th>最後更新</th><th>啟用</th><th></th></tr></thead><tbody>
         ${S.accounts.map((a) => `<tr><td>${authorLink(a.handle)}</td><td>${esc(a.label || a.name || "")}</td>
-          <td><select data-acc-kind="${a.id}" ${dis}><option value="competitor" ${a.kind === "competitor" ? "selected" : ""}>競品</option><option value="own" ${a.kind === "own" ? "selected" : ""}>自己</option></select></td>
+          <td><select data-acc-kind="${a.id}" aria-label="類型：@${esc(a.handle)}" ${dis}><option value="competitor" ${a.kind === "competitor" ? "selected" : ""}>競品</option><option value="own" ${a.kind === "own" ? "selected" : ""}>自己</option></select></td>
           <td class="num">${short(a.followers)}</td><td class="small">${a.last_seen ? twTime(a.last_seen) : "尚未抓取"}</td>
-          <td><input type="checkbox" data-acc-on="${a.id}" ${a.enabled ? "checked" : ""} ${dis} aria-label="啟用"></td>
-          <td><button class="btn sm danger" data-acc-del="${a.id}" ${dis}>刪除</button></td></tr>`).join("")}
+          <td><input type="checkbox" data-acc-on="${a.id}" ${a.enabled ? "checked" : ""} ${dis} aria-label="啟用帳號：@${esc(a.handle)}"></td>
+          <td><button class="btn sm danger" data-acc-del="${a.id}" aria-label="刪除帳號：@${esc(a.handle)}" ${dis}>刪除</button></td></tr>`).join("")}
       </tbody></table></div>` : empty("還沒有監測帳號")}
     </section>
     <div class="note">新增後要等下一次抓取（排程或「抓取與排程」頁的立即抓取）才會有資料。刪除主題或帳號不會刪掉已抓到的貼文。</div>`;
@@ -911,12 +980,12 @@ async function viewMembers(el) {
   const roleOptions = (selected) => roles.map((r) => `<option value="${r.id}" ${r.id === selected ? "selected" : ""}>${esc(r.name)}（${LEVEL_LABEL[r.level]}）</option>`).join("");
   el.innerHTML = `
     <section class="card"><h2>工作區名稱</h2>
-      <form class="form-row" id="wsForm"><input name="name" type="text" value="${esc(S.ws.name)}" required><button class="btn">儲存</button></form></section>
+      <form class="form-row" id="wsForm"><input name="name" type="text" aria-label="工作區名稱" value="${esc(S.ws.name)}" required><button class="btn">儲存</button></form></section>
     <section class="card"><h2>成員（${members.length}）</h2>
       <p class="sub">每位成員套用一個角色：角色決定看得到哪些選單與區塊，以及操作層級（檢視／編輯／管理）。${S.me.user.is_owner ? `角色內容到「<a href="#/roles">角色權限</a>」調整。` : "角色內容由系統擁有者設定。"}</p>
       <div class="table-wrap"><table class="data"><thead><tr><th>帳號</th><th>名稱</th><th>角色</th><th></th></tr></thead><tbody>
         ${members.map((m) => `<tr><td>${esc(m.username)}${m.is_owner ? ' <span class="badge own">系統擁有者</span>' : ""}</td><td>${esc(m.display_name)}</td>
-          <td>${m.is_owner ? `<span class="muted small">不受角色限制，看得到全部</span>` : `<select data-role="${m.id}" ${m.id === S.me.user.id ? "disabled" : ""}>${roleOptions(m.role_id)}</select>`}</td>
+          <td>${m.is_owner ? `<span class="muted small">不受角色限制，看得到全部</span>` : `<select data-role="${m.id}" aria-label="角色：${esc(m.username)}" ${m.id === S.me.user.id ? "disabled" : ""}>${roleOptions(m.role_id)}</select>`}</td>
           <td>${m.id === S.me.user.id ? "" : `<button class="btn sm danger" data-rm="${m.id}">移出</button>`}</td></tr>`).join("")}
       </tbody></table></div>
       <h3>新增成員（開帳號）</h3><p class="sub">輸入已存在的帳號會直接加入並套用角色；新帳號要設定初始密碼（至少 8 字元），請成員登入後到「我的帳號」修改。</p>
@@ -1057,7 +1126,7 @@ async function viewSystem(el) {
       <div class="table-wrap"><table class="data"><thead><tr><th>#</th><th>名稱</th><th class="num">成員</th><th class="num">主題</th><th class="num">帳號</th><th></th></tr></thead><tbody>
         ${wss.map((w) => `<tr><td class="num">${w.id}</td><td>${esc(w.name)}</td><td class="num">${w.members}</td><td class="num">${w.topics}</td><td class="num">${w.accounts}</td><td><button class="btn sm danger" data-wsdel="${w.id}">刪除</button></td></tr>`).join("")}
       </tbody></table></div>
-      <form class="form-row" id="wsNew" style="margin-top:12px"><input name="name" type="text" placeholder="新工作區名稱" required><button class="btn">建立工作區</button></form></section>
+      <form class="form-row" id="wsNew" style="margin-top:12px"><input name="name" type="text" aria-label="新工作區名稱" placeholder="新工作區名稱" required><button class="btn">建立工作區</button></form></section>
     <section class="card"><h2>所有使用者</h2>
       <div class="table-wrap"><table class="data"><thead><tr><th>帳號</th><th>名稱</th><th>所屬工作區</th><th></th></tr></thead><tbody>
         ${users.map((u) => `<tr><td>${esc(u.username)}${u.is_owner ? ' <span class="badge own">擁有者</span>' : ""}</td><td>${esc(u.display_name)}</td><td class="small">${esc(u.workspaces || "—")}</td>
@@ -1083,8 +1152,8 @@ async function viewSystem(el) {
   $("#wsNew").addEventListener("submit", (e) => { e.preventDefault(); act(() => api("/api/system/workspaces", { body: { name: e.target.name.value } }), "已建立工作區"); });
   $$("[data-wsdel]").forEach((b) => b.addEventListener("click", () => confirm("刪除工作區會一併刪除它的主題、帳號與成員關係（貼文資料保留）。確定？") && act(() => api(`/api/system/workspaces/${b.dataset.wsdel}`, { method: "DELETE" }), "已刪除")));
   $$("[data-pw]").forEach((b) => b.addEventListener("click", () => {
-    const m = modal(`<h2>重設密碼</h2><form id="pwForm" class="form-row"><input name="password" type="password" placeholder="新密碼（至少 8 字元）" autocomplete="new-password" required><button class="btn primary">設定</button></form>`);
-    $("#pwForm", m).addEventListener("submit", (e) => { e.preventDefault(); act(() => api(`/api/system/users/${b.dataset.pw}/password`, { body: { password: e.target.password.value } }), "已重設密碼").then(() => m.remove()); });
+    const m = modal(`<h2>重設密碼</h2><form id="pwForm" class="form-row"><input name="password" type="password" aria-label="新密碼" placeholder="新密碼（至少 8 字元）" autocomplete="new-password" required><button class="btn primary">設定</button></form>`);
+    $("#pwForm", m).addEventListener("submit", (e) => { e.preventDefault(); act(() => api(`/api/system/users/${b.dataset.pw}/password`, { body: { password: e.target.password.value } }), "已重設密碼").then(() => m.close()); });
   }));
   $$("[data-udel]").forEach((b) => b.addEventListener("click", () => confirm("確定刪除這個使用者？") && act(() => api(`/api/system/users/${b.dataset.udel}`, { method: "DELETE" }), "已刪除")));
 }
@@ -1141,7 +1210,7 @@ async function showAuth({ silent = true } = {}) {
     ${needsSetup ? `<label class="field">第一個工作區名稱<input name="workspace_name" type="text" value="世新大學輿情"></label>` : ""}
     ${needsSetup ? "" : `<label class="check small" style="margin-top:12px"><input type="checkbox" name="remember" checked> 記住我（30 天內免重新登入）</label>`}
     <button class="btn primary">${needsSetup ? "建立並登入" : "登入"}</button>
-    <div class="error" id="authErr"></div>
+    <div class="error" id="authErr" role="alert"></div>
   </form></div>`;
   $("#authForm").addEventListener("submit", async (e) => {
     e.preventDefault();

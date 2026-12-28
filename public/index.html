@@ -15,7 +15,7 @@
       <label class="field">工作區
         <select id="wsSelect"></select>
       </label>
-      <nav id="nav" class="nav"></nav>
+      <nav id="nav" class="nav" aria-label="主選單"></nav>
       <div class="side-foot">
         <div id="meName"></div>
         <a href="#/me">我的帳號</a> · <button id="logoutBtn" class="link" type="button">登出</button>
@@ -23,7 +23,7 @@
     </aside>
     <main>
       <header class="topbar">
-        <h1 id="pageTitle"></h1>
+        <h1 id="pageTitle" tabindex="-1"></h1>
         <div class="topbar-right">
           <span id="crawlBadge" class="small muted"></span>
           <label class="check small">期間
@@ -41,7 +41,7 @@
     </main>
   </div>
 
-  <div id="toast" hidden></div>
+  <div id="toast" role="status" hidden></div>
   <script src="/vendor/chart.umd.js"></script>
   <script type="module" src="/app.js"></script>
 </body>

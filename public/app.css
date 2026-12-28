@@ -97,7 +97,9 @@ input[type=text], input[type=password], input[type=number], input[type=search], 
   background: var(--surface); border: 1px solid var(--baseline); border-radius: 7px; padding: 6px 9px; min-height: 34px; max-width: 100%;
 }
 textarea { width: 100%; min-height: 84px; resize: vertical; }
-input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible, a:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* 外層會裁切的地方，焦點框畫在元素內側 */
+.nav a:focus-visible, .seg button:focus-visible, table.data tr:focus-visible, table.data th:focus-visible { outline-offset: -2px; }
 .btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--baseline); background: var(--surface); border-radius: 7px; padding: 6px 12px; min-height: 34px; cursor: pointer; white-space: nowrap; }
 .btn:hover { background: var(--surface-2); text-decoration: none; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
@@ -209,4 +211,38 @@ button.hit:hover { background: var(--grid); }
   .side-foot { margin-top: 0; padding-top: 8px; }
   main { padding: 16px 16px 40px; }
   .tile .value { font-size: 20px; }
+}
+
+/* ── 手機：加大點擊範圍、避免整頁水平捲動（桌機不受影響）── */
+@media (max-width: 760px) {
+  main { overflow-wrap: break-word; }
+  .board .reply-to, .board .meta, .list .meta { overflow-wrap: anywhere; }
+
+  /* 欄位 16px 可避免 iOS 聚焦時自動放大 */
+  input[type=text], input[type=password], input[type=number], input[type=search], select, textarea { font-size: 16px; min-height: 44px; min-width: 0; }
+  input[type=checkbox] { width: 22px; height: 22px; flex: none; }
+  .check { min-height: 44px; min-width: 0; }
+  .filters > .check, .topbar .check { white-space: nowrap; }
+  .filters > .check { flex: 1 1 100%; }
+  .filters > .check select { flex: 1; }
+  .auth-card input[type=checkbox] { width: 22px; margin: 0; }
+
+  .btn, .btn.sm, .seg button { min-height: 44px; }
+  .btn.sm { padding: 3px 12px; }
+  .seg button { min-width: 44px; }
+  button.link { min-height: 40px; min-width: 40px; }
+  .chip, button.hit { min-height: 40px; }
+  button.hit { padding: 1px 12px; }
+  .nav a { min-height: 44px; padding: 11px 12px; }
+  .side-foot a, .side-foot button.link { display: inline-block; min-height: 40px; line-height: 40px; min-width: 40px; }
+  .board .meta a, .list .meta a { display: inline-block; padding: 7px 0; }
+  .list li > a { display: block; padding: 5px 0; }
+  .sub a, .note a, .card p > a:not(.btn), .card > a:not(.btn) { display: inline-block; padding: 6px 0; }
+
+  /* 表格在自己的區塊內左右捲動，欄位不擠成直排 */
+  table.data td:not(.num) { min-width: 5.5em; }
+  table.data td:has(> input.cmp) { min-width: 0; }
+  table.data td .nowrap, table.data td > a[href*="threads.com"] { white-space: nowrap; }
+  table.data td > a { display: inline-block; padding: 6px 0; }
+  .perm-summary { min-width: 14em; }
 }
